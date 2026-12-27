@@ -34,10 +34,15 @@ Root не нужен: на POCO X4 Pro 5G (Android 13, HyperOS) `AudioRecord` с
 
 ```bash
 make build      # release-бинарь SwiftPM
-make app        # собрать dist/Call Recorder.app
+make app        # собрать dist/Call Recorder.app (с иконкой)
+make icon       # пересобрать иконку: icons/AppIcon-1024.png -> .build/AppIcon.icns
 make run        # собрать бандл и открыть
 make snapshot   # отрендерить UI в PNG (ImageRenderer, без скриншотов экрана)
 ```
+
+## Иконка
+
+`icons/AppIcon-1024.png` рисуется скриптом `Tools/generate_icon.swift` (CoreGraphics, без внешних зависимостей): тёмно-синий squircle, красный диск записи и белый waveform. `make icon` собирает из PNG `.icns` (sips + iconutil), `make app` кладёт его в `Contents/Resources/AppIcon.icns`.
 
 Отладочные режимы бинаря:
 - `--selftest <секунды>` — записать N секунд, остановить, сконвертировать, напечатать результат.
