@@ -82,6 +82,12 @@ final class Recorder {
     private var startDate: Date?
     private var meterTask: Task<Void, Never>?
     private var stopping = false
+    private var sampleWindow = Data()
+    private var bytesPerSecond = 192_000 // 48 kHz stereo 16-bit PCM by default
+    private var lastDataAt: Date?
+    private let windowSeconds: Double = 0.6
+    private var meterTicks = 0
+    private var dataTicks = 0
 
     let recordingsDir: URL = {
         let base = FileManager.default.urls(for: .musicDirectory, in: .userDomainMask)[0]
@@ -184,6 +190,11 @@ final class Recorder {
         wavURL = wav
         readOffset = 0
         dataOffset = 0
+        sampleWindow.removeAll(keepingCapacity: true)
+        bytesPerSecond = 192_000
+        lastDataAt = nil
+        meterTicks = 0
+        dataTicks = 0
         stopping = false
         elapsed = 0
         level = 0
@@ -245,6 +256,17 @@ final class Recorder {
         guard let attrs = try? fm.attributesOfItem(atPath: wav.path),
               let sizeNumber = attrs[.size] as? NSNumber else { return }
         let fileSize = UInt64(sizeNumber.int64Value)
+        let now = Date()
+        meterTicks += 1
+
+        if readOffset > 0 && fileSize < readOffset {
+            // scrcpy reopened the file after a device reconnect: restart metering
+            Log.write("wav truncated (\(fileSize) < \(readOffset)), resetting meter state")
+            dataOffset = 0
+            readOffset = 0
+            sampleWindow.removeAll(keepingCapacity: true)
+            lastDataAt = nil
+        }
 
         if dataOffset == 0 {
             guard fileSize >= 44, let handle = try? FileHandle(forReadingFrom: wav) else { return }
@@ -253,33 +275,45 @@ final class Recorder {
             guard let layout = WavLayout.parse(head) else { return }
             dataOffset = layout.dataOffset
             readOffset = UInt64(dataOffset)
+            bytesPerSecond = max(1, layout.sampleRate * layout.channels * 2)
         }
 
-        guard fileSize > readOffset else {
-            decay()
+        if fileSize > readOffset {
+            let available = fileSize - readOffset
+            let toRead = min(available, 384_000) // cap at ~2 s per tick
+            let skip = available - toRead
+            if let handle = try? FileHandle(forReadingFrom: wav) {
+                try? handle.seek(toOffset: readOffset + skip)
+                let data = handle.readData(ofLength: Int(toRead))
+                try? handle.close()
+                sampleWindow.append(data)
+            }
+            // scrcpy/libavformat flush the WAV in buffered chunks (up to a few hundred ms),
+            // so keep a rolling window of recent PCM and measure RMS over it.
+            let maxBytes = Int(Double(bytesPerSecond) * windowSeconds)
+            if sampleWindow.count > maxBytes {
+                sampleWindow.removeFirst(sampleWindow.count - maxBytes)
+            }
+            readOffset = fileSize
+            lastDataAt = now
+            dataTicks += 1
+        } else if let last = lastDataAt, now.timeIntervalSince(last) > 1.2 {
+            // stream stalled for over a second: treat as silence
+            sampleWindow.removeAll(keepingCapacity: true)
+            lastDataAt = nil
+        }
+
+        guard !sampleWindow.isEmpty else {
+            level *= 0.6
+            if level < 0.001 { level = 0 }
+            peak *= 0.93
+            if peak < 0.001 { peak = 0 }
             return
         }
 
-        let available = fileSize - readOffset
-        let toRead = min(available, 48_000) // at most ~0.25 s of 48 kHz stereo 16-bit
-        let skip = available - toRead
-
-        guard let handle = try? FileHandle(forReadingFrom: wav) else { return }
-        try? handle.seek(toOffset: readOffset + skip)
-        let data = handle.readData(ofLength: Int(toRead))
-        try? handle.close()
-        readOffset = fileSize
-
-        let value = Recorder.rmsLevel(data)
-        level = level * 0.5 + value * 0.5
+        let value = Recorder.rmsLevel(sampleWindow)
+        level = level * 0.45 + value * 0.55
         peak = max(value, peak * 0.97)
-    }
-
-    private func decay() {
-        level *= 0.7
-        peak *= 0.97
-        if level < 0.001 { level = 0 }
-        if peak < 0.001 { peak = 0 }
     }
 
     /// RMS of 16-bit little-endian PCM mapped from -60..0 dBFS to 0..1.
@@ -307,6 +341,7 @@ final class Recorder {
             phase = .idle
             return
         }
+        Log.write("meter: ticks=\(meterTicks) dataTicks=\(dataTicks) window=\(sampleWindow.count) bytes")
         guard FileManager.default.fileExists(atPath: wav.path) else {
             wavURL = nil
             phase = .error(statusNote.isEmpty ? "Запись не началась: файл не создан" : statusNote)
