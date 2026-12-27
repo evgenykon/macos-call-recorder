@@ -1,0 +1,14 @@
+# SwiftPM / build artifacts
+.build/
+dist/
+*.xcodeproj
+*.xcworkspace
+
+# macOS
+.DS_Store
+
+# logs and recordings
+*.log
+*.wav
+*.mp3
+*.mkv
