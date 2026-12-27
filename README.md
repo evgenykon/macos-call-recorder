@@ -37,6 +37,7 @@ make build      # SwiftPM release binary
 make app        # build dist/Call Recorder.app (with the icon)
 make icon       # regenerate the icon: icons/AppIcon-1024.png -> .build/AppIcon.icns
 make run        # build the bundle and open it
+make install    # copy to /Applications (and register with LaunchServices)
 make snapshot   # render the UI to PNG (ImageRenderer, no screen capture)
 ```
 

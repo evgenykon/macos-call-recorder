@@ -4,7 +4,7 @@ APP := dist/Call Recorder.app
 ICON_PNG := icons/AppIcon-1024.png
 ICON_ICNS := .build/AppIcon.icns
 
-.PHONY: build debug app icon run snapshot clean
+.PHONY: build debug app icon run install snapshot clean
 
 build:
 	$(SWIFT) build -c release
@@ -54,6 +54,13 @@ app: build $(ICON_ICNS)
 
 run: app
 	open "$(APP)"
+
+install: app
+	rm -rf "/Applications/Call Recorder.app"
+	cp -R "$(APP)" "/Applications/Call Recorder.app"
+	codesign --force --deep -s - "/Applications/Call Recorder.app"
+	/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "/Applications/Call Recorder.app"
+	@echo "Installed: /Applications/Call Recorder.app"
 
 snapshot: build
 	$(BIN) --snapshot /tmp/callrec_ui_recording.png recording
